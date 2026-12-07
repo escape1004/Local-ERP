@@ -1,7 +1,12 @@
 import React from 'react';
-import { ChevronDown, ChevronRight, Search, X } from 'lucide-react';
+import { ChevronDown, ChevronRight, Pencil, Search } from 'lucide-react';
 import type { RelatedRecordSummary } from '../../types';
+import { useERPStore } from '../../hooks/useERPStore';
+import { resolveFilePath } from '../../lib/pathResolver';
+import { getCategoryFileField } from '../../lib/referringRecords';
 import { Input } from '../ui/input';
+import { Button } from '../ui/button';
+import { ThumbnailCell } from './ThumbnailCell';
 
 const MAX_RELATED_RECORDS = 100;
 const MAX_LABEL_LENGTH = 40;
@@ -34,11 +39,28 @@ export const RelatedRecordsEditor: React.FC<{
   label: string;
   onLabelChange: (label: string) => void;
 }> = ({ sourceRecordId, value, onChange, label, onLabelChange }) => {
+  const categories = useERPStore((state) => state.categories);
+  const categoryById = React.useMemo(
+    () => new Map(categories.map((category) => [category.id, category])),
+    [categories],
+  );
   const ids = React.useMemo(() => normalizeIds(value), [value]);
   const [expanded, setExpanded] = React.useState(false);
   const [query, setQuery] = React.useState('');
   const [results, setResults] = React.useState<RelatedRecordSummary[]>([]);
   const [known, setKnown] = React.useState<RelatedRecordSummary[]>([]);
+  const [labelEditing, setLabelEditing] = React.useState(false);
+  const labelInputRef = React.useRef<HTMLInputElement>(null);
+
+  React.useEffect(() => {
+    setLabelEditing(false);
+  }, [sourceRecordId, expanded]);
+
+  React.useEffect(() => {
+    if (!labelEditing) return;
+    labelInputRef.current?.focus();
+    labelInputRef.current?.select();
+  }, [labelEditing]);
 
   React.useEffect(() => {
     if (!sourceRecordId) return undefined;
@@ -95,7 +117,10 @@ export const RelatedRecordsEditor: React.FC<{
     } as RelatedRecordSummary;
   });
   const selectedIds = new Set(ids);
-  const matching = results.filter((candidate) => candidate.id !== sourceRecordId);
+  const unselectedMatches = results.filter((candidate) => (
+    candidate.id !== sourceRecordId && !selectedIds.has(candidate.id)
+  ));
+  const listItems = [...selected, ...unselectedMatches];
   const atLimit = ids.length >= MAX_RELATED_RECORDS;
 
   const setIds = (next: string[]) => {
@@ -109,6 +134,60 @@ export const RelatedRecordsEditor: React.FC<{
     }
     if (atLimit) return;
     setIds([...ids, id]);
+  };
+
+  const renderListItem = (candidate: RelatedRecordSummary) => {
+    const checked = selectedIds.has(candidate.id);
+    const relatedCategory = categoryById.get(candidate.categoryId || candidate.record?.categoryId || '');
+    const fileField = relatedCategory ? getCategoryFileField(relatedCategory) : undefined;
+    const filePath = fileField
+      ? resolveFilePath(candidate.record?.data?.[fileField.id], fileField) || undefined
+      : undefined;
+
+    return (
+      <label
+        key={candidate.id}
+        className="flex min-w-0 cursor-pointer items-center gap-3 border-b border-gray-700 px-3 py-2 last:border-0 hover:bg-discord-hover"
+      >
+        <input
+          type="checkbox"
+          checked={checked}
+          disabled={!checked && atLimit}
+          onChange={() => toggle(candidate.id)}
+          className="accent-discord-accent"
+        />
+        <div className="pointer-events-none shrink-0">
+          <ThumbnailCell
+            filePath={filePath}
+            record={candidate.record}
+            thumbnailFit="cover"
+            thumbnailOnly
+            showStatusIcons={false}
+            videoHoverPreviewEnabled={false}
+            sizeClassName="h-14 w-14"
+            onThumbnailClick={() => undefined}
+          />
+        </div>
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-xs font-normal text-discord-muted">
+            {candidate.categoryName || '레코드'}
+          </span>
+          <span className="mt-0.5 flex min-w-0 items-center gap-2">
+            {candidate.relationLabel ? (
+              <span className="inline-flex h-5 shrink-0 items-center rounded bg-yellow-500/20 px-1.5 text-[11px] font-medium leading-none text-yellow-300">
+                {candidate.relationLabel}
+              </span>
+            ) : null}
+            <strong className="truncate text-sm font-semibold leading-5 text-discord-text">
+              {candidate.label}
+            </strong>
+          </span>
+          {candidate.subtitle ? (
+            <span className="mt-0.5 block truncate text-sm text-discord-text">{candidate.subtitle}</span>
+          ) : null}
+        </span>
+      </label>
+    );
   };
 
   return (
@@ -140,58 +219,30 @@ export const RelatedRecordsEditor: React.FC<{
             <label className="mb-1.5 block text-xs text-discord-muted" htmlFor="related-record-label">
               이 레코드의 표시 라벨
             </label>
-            <Input
-              id="related-record-label"
-              value={label}
-              onChange={(event) => onLabelChange(event.target.value.slice(0, MAX_LABEL_LENGTH))}
-              placeholder="예: 주연, 원작 (선택)"
-              maxLength={MAX_LABEL_LENGTH}
-              className="h-9 bg-discord-bg border-gray-600 text-sm text-discord-text"
-            />
-          </div>
-
-          {selected.length > 0 ? (
-            <div className="overflow-hidden rounded border border-gray-700 bg-discord-bg">
-              {selected.map((candidate) => (
-                <div
-                  key={candidate.id}
-                  className="flex items-start gap-3 border-b border-gray-700 px-3 py-2.5 last:border-0"
-                >
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate text-xs text-discord-muted">
-                      {candidate.categoryName || '레코드'}
-                    </div>
-                    <div className="mt-0.5 flex min-w-0 items-center gap-2">
-                      {candidate.relationLabel ? (
-                        <span className="inline-flex h-5 shrink-0 items-center rounded bg-yellow-500/20 px-1.5 text-[11px] font-medium leading-none text-yellow-300">
-                          {candidate.relationLabel}
-                        </span>
-                      ) : null}
-                      <span className="truncate text-sm font-semibold leading-5 text-discord-text">
-                        {candidate.label}
-                      </span>
-                    </div>
-                    {candidate.subtitle ? (
-                      <div className="mt-0.5 truncate text-sm text-discord-text">
-                        {candidate.subtitle}
-                      </div>
-                    ) : null}
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => toggle(candidate.id)}
-                    className="mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded text-discord-muted hover:bg-discord-hover hover:text-discord-text"
-                    title="연결 해제"
-                    aria-label={`${candidate.label} 연결 해제`}
-                  >
-                    <X size={14} />
-                  </button>
-                </div>
-              ))}
+            <div className="flex items-center gap-2">
+              <Input
+                ref={labelInputRef}
+                id="related-record-label"
+                value={label}
+                onChange={(event) => onLabelChange(event.target.value.slice(0, MAX_LABEL_LENGTH))}
+                placeholder="예: 주연, 원작 (선택)"
+                maxLength={MAX_LABEL_LENGTH}
+                disabled={!labelEditing}
+                readOnly={!labelEditing}
+                className="h-9 flex-1 bg-discord-bg border-gray-600 text-sm text-discord-text disabled:cursor-default disabled:opacity-70"
+              />
+              <Button
+                type="button"
+                variant="ghost"
+                className="h-9 w-9 shrink-0 p-0 text-discord-muted hover:bg-discord-hover hover:text-discord-text"
+                aria-label={labelEditing ? '표시 라벨 수정 완료' : '표시 라벨 수정'}
+                title={labelEditing ? '완료' : '수정'}
+                onClick={() => setLabelEditing((current) => !current)}
+              >
+                <Pencil size={14} />
+              </Button>
             </div>
-          ) : (
-            <p className="text-xs text-discord-muted">선택된 레코드가 없습니다.</p>
-          )}
+          </div>
 
           <div className="relative">
             <Search size={14} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-discord-muted" />
@@ -206,37 +257,7 @@ export const RelatedRecordsEditor: React.FC<{
           </div>
 
           <div className="max-h-52 overflow-y-auto rounded border border-gray-700 bg-discord-bg discord-scrollbar">
-            {matching.length > 0 ? matching.map((candidate) => {
-              const checked = selectedIds.has(candidate.id);
-              return (
-                <label
-                  key={candidate.id}
-                  className="flex min-w-0 cursor-pointer items-center gap-3 border-b border-gray-700 px-3 py-2.5 text-sm last:border-0 hover:bg-discord-hover"
-                >
-                  <input
-                    type="checkbox"
-                    checked={checked}
-                    disabled={!checked && atLimit}
-                    onChange={() => toggle(candidate.id)}
-                    className="accent-discord-accent"
-                  />
-                  <span className="min-w-0">
-                    <span className="block truncate text-xs font-normal text-discord-muted">{candidate.categoryName}</span>
-                    <span className="mt-0.5 flex min-w-0 items-center gap-2">
-                      {candidate.relationLabel ? (
-                        <span className="inline-flex h-5 shrink-0 items-center rounded bg-yellow-500/20 px-1.5 text-[11px] font-medium leading-none text-yellow-300">
-                          {candidate.relationLabel}
-                        </span>
-                      ) : null}
-                      <strong className="truncate text-sm font-semibold leading-5 text-discord-text">{candidate.label}</strong>
-                    </span>
-                    {candidate.subtitle ? (
-                      <span className="mt-0.5 block truncate text-sm text-discord-text">{candidate.subtitle}</span>
-                    ) : null}
-                  </span>
-                </label>
-              );
-            }) : (
+            {listItems.length > 0 ? listItems.map(renderListItem) : (
               <p className="px-3 py-4 text-xs text-discord-muted">
                 {query.trim() ? '검색 결과가 없습니다.' : '검색 가능한 레코드가 없습니다.'}
               </p>
