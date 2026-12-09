@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import { getSqlPlaceholders } from './sql';
 
 export const MAX_RELATED_RECORDS = 100;
@@ -107,7 +108,18 @@ export function normalizeRelatedRecordIds(raw, sourceRecordId, existingIds) {
 export function normalizeRelatedRecordsPayload(raw) {
   if (raw === undefined) return { ok: true, skipped: true };
   if (Array.isArray(raw)) {
-    return { ok: true, skipped: false, ids: raw, label: undefined, hasLabel: false };
+    return {
+      ok: true,
+      skipped: false,
+      ids: raw,
+      label: undefined,
+      hasLabel: false,
+      syncEnabled: undefined,
+      hasSyncEnabled: false,
+      applyToGroup: undefined,
+      hasApplyToGroup: false,
+      disableSync: false,
+    };
   }
   if (raw && typeof raw === 'object') {
     return {
@@ -117,6 +129,11 @@ export function normalizeRelatedRecordsPayload(raw) {
       label: raw.label ?? raw.relatedLabel,
       hasLabel: Object.prototype.hasOwnProperty.call(raw, 'label')
         || Object.prototype.hasOwnProperty.call(raw, 'relatedLabel'),
+      syncEnabled: raw.syncEnabled,
+      hasSyncEnabled: Object.prototype.hasOwnProperty.call(raw, 'syncEnabled'),
+      applyToGroup: raw.applyToGroup,
+      hasApplyToGroup: Object.prototype.hasOwnProperty.call(raw, 'applyToGroup'),
+      disableSync: raw.disableSync === true,
     };
   }
   return { ok: false, error: '관련 레코드 선택값이 올바르지 않습니다.' };
@@ -160,6 +177,165 @@ export function listRelatedRecordIds(database, recordId) {
     if (!ids.includes(id)) ids.push(id);
   });
   return ids;
+}
+
+export function listRelatedComponentIds(database, recordId) {
+  const visited = new Set();
+  const stack = [String(recordId || '').trim()].filter(Boolean);
+
+  while (stack.length > 0) {
+    const current = stack.pop();
+    if (!current || visited.has(current)) continue;
+    visited.add(current);
+    listRelatedRecordIds(database, current).forEach((neighbor) => {
+      if (!visited.has(neighbor)) stack.push(neighbor);
+    });
+  }
+
+  return [...visited];
+}
+
+function getRecordGroupInfo(database, recordId) {
+  const row = database.prepare(`
+    SELECT r.related_group_id AS groupId, g.sync_enabled AS syncEnabled
+    FROM records r
+    LEFT JOIN related_record_groups g ON g.id = r.related_group_id
+    WHERE r.id = ?
+  `).get(recordId);
+
+  if (!row?.groupId) {
+    return { groupId: null, syncEnabled: false };
+  }
+
+  return {
+    groupId: row.groupId,
+    syncEnabled: Number(row.syncEnabled) === 1,
+  };
+}
+
+function upsertRelatedGroup(database, groupId, syncEnabled) {
+  const existing = database.prepare('SELECT id FROM related_record_groups WHERE id = ?').get(groupId);
+  if (existing) {
+    database.prepare('UPDATE related_record_groups SET sync_enabled = ? WHERE id = ?').run(
+      syncEnabled ? 1 : 0,
+      groupId,
+    );
+    return;
+  }
+  database.prepare(`
+    INSERT INTO related_record_groups (id, sync_enabled, created_at)
+    VALUES (?, ?, ?)
+  `).run(groupId, syncEnabled ? 1 : 0, new Date().toISOString());
+}
+
+function setRecordGroupId(database, recordId, groupId) {
+  database.prepare('UPDATE records SET related_group_id = ? WHERE id = ?').run(groupId, recordId);
+}
+
+function deleteOrphanRelatedGroups(database) {
+  database.prepare(`
+    DELETE FROM related_record_groups
+    WHERE id NOT IN (
+      SELECT DISTINCT related_group_id FROM records WHERE related_group_id IS NOT NULL
+    )
+  `).run();
+}
+
+function listRelatedGroupMemberIds(database, groupId) {
+  const id = String(groupId || '').trim();
+  if (!id) return [];
+  return database.prepare(
+    'SELECT id FROM records WHERE related_group_id = ?'
+  ).all(id).map((row) => row.id);
+}
+
+export function rebuildRelatedGroups(
+  database,
+  seedRecordIds = [],
+  options: { syncEnabled?: boolean } = {},
+) {
+  const seeds = [...new Set((Array.isArray(seedRecordIds) ? seedRecordIds : [])
+    .map((id) => String(id || '').trim())
+    .filter(Boolean))];
+  if (seeds.length === 0) return;
+
+  const forceSyncEnabled = Object.prototype.hasOwnProperty.call(options || {}, 'syncEnabled')
+    ? Boolean(options.syncEnabled)
+    : null;
+  const processed = new Set();
+
+  seeds.forEach((seed) => {
+    if (processed.has(seed)) return;
+    const exists = database.prepare('SELECT 1 AS found FROM records WHERE id = ?').get(seed);
+    if (!exists) return;
+
+    const component = listRelatedComponentIds(database, seed);
+    component.forEach((id) => processed.add(id));
+
+    const hasLinks = component.some((id) => listRelatedRecordIds(database, id).length > 0);
+    let syncEnabled = false;
+    let keepGroupId = null;
+    let syncGroupId = null;
+
+    component.forEach((id) => {
+      const info = getRecordGroupInfo(database, id);
+      if (info.syncEnabled) {
+        syncEnabled = true;
+        if (!syncGroupId && info.groupId) syncGroupId = info.groupId;
+      }
+      if (info.groupId && !keepGroupId) keepGroupId = info.groupId;
+    });
+
+    if (forceSyncEnabled != null) {
+      syncEnabled = forceSyncEnabled;
+    }
+
+    if (!hasLinks) {
+      if (syncEnabled) {
+        const groupId = syncGroupId || keepGroupId || crypto.randomUUID();
+        upsertRelatedGroup(database, groupId, true);
+        component.forEach((id) => setRecordGroupId(database, id, groupId));
+      } else {
+        component.forEach((id) => setRecordGroupId(database, id, null));
+      }
+      return;
+    }
+
+    const groupId = syncGroupId || keepGroupId || crypto.randomUUID();
+    upsertRelatedGroup(database, groupId, syncEnabled);
+    component.forEach((id) => setRecordGroupId(database, id, groupId));
+  });
+
+  deleteOrphanRelatedGroups(database);
+}
+
+export function setRelatedGroupSyncEnabled(database, recordId, syncEnabled) {
+  const enabled = Boolean(syncEnabled);
+  const selfInfo = getRecordGroupInfo(database, recordId);
+  const component = listRelatedComponentIds(database, recordId);
+  const groupMembers = selfInfo.groupId ? listRelatedGroupMemberIds(database, selfInfo.groupId) : [];
+  const members = [...new Set(
+    [recordId, ...component, ...groupMembers]
+      .map((id) => String(id || '').trim())
+      .filter(Boolean),
+  )];
+
+  let keepGroupId = null;
+  let syncGroupId = null;
+  members.forEach((id) => {
+    const info = getRecordGroupInfo(database, id);
+    if (info.syncEnabled && info.groupId && !syncGroupId) syncGroupId = info.groupId;
+    if (info.groupId && !keepGroupId) keepGroupId = info.groupId;
+  });
+  const groupId = syncGroupId || keepGroupId || crypto.randomUUID();
+
+  upsertRelatedGroup(database, groupId, enabled);
+  members.forEach((id) => setRecordGroupId(database, id, groupId));
+
+  if (!enabled && listRelatedRecordIds(database, recordId).length === 0 && members.length <= 1) {
+    setRecordGroupId(database, recordId, null);
+    deleteOrphanRelatedGroups(database);
+  }
 }
 
 function mapRelatedRecordRow(row) {
@@ -216,8 +392,12 @@ export function listRelatedRecords(database, recordId, profileId) {
 }
 
 export function getRelatedRecordsState(database, recordId, profileId) {
+  const group = getRecordGroupInfo(database, recordId);
   return {
     label: getRecordRelatedLabel(database, recordId),
+    syncEnabled: group.syncEnabled,
+    groupId: group.groupId,
+    groupSize: listRelatedComponentIds(database, recordId).length,
     records: listRelatedRecords(database, recordId, profileId),
   };
 }
@@ -273,6 +453,7 @@ export function replaceRelatedRecordIds(database, sourceId, ids, existingIds) {
 
   const keep = new Set(normalized.ids);
   const now = new Date().toISOString();
+  const preserveSync = [sourceId, ...normalized.ids].some((id) => getRecordGroupInfo(database, id).syncEnabled);
 
   const apply = database.transaction(() => {
     const existing = database.prepare(`
@@ -322,7 +503,71 @@ export function replaceRelatedRecordIds(database, sourceId, ids, existingIds) {
   });
 
   apply();
+  rebuildRelatedGroups(
+    database,
+    [sourceId, ...normalized.ids],
+    preserveSync ? { syncEnabled: true } : {},
+  );
   return { ok: true };
+}
+
+export function reconcileRelatedGroupLinks(database, seedRecordId, existingIds, removedIds = []) {
+  const seed = String(seedRecordId || '').trim();
+  if (!seed) return;
+
+  const groupBefore = getRecordGroupInfo(database, seed);
+  const linkComponent = listRelatedComponentIds(database, seed);
+  const groupMembers = groupBefore.groupId
+    ? listRelatedGroupMemberIds(database, groupBefore.groupId)
+    : [];
+  const componentBefore = [...new Set([...linkComponent, ...groupMembers])];
+  const removed = new Set(
+    (Array.isArray(removedIds) ? removedIds : [])
+      .map((id) => String(id || '').trim())
+      .filter(Boolean)
+  );
+
+  if (removed.size > 0) {
+    componentBefore.forEach((memberId) => {
+      const nextIds = listRelatedRecordIds(database, memberId).filter((id) => !removed.has(id));
+      replaceRelatedRecordIds(database, memberId, nextIds, existingIds);
+    });
+  }
+
+  const component = listRelatedComponentIds(database, seed);
+  const shared = new Set([...component, ...componentBefore.filter((id) => !removed.has(id))]);
+  component.forEach((memberId) => {
+    listRelatedRecordIds(database, memberId).forEach((id) => shared.add(id));
+  });
+
+  const sharedIds = [...shared].filter((id) => existingIds.has(id));
+  sharedIds.forEach((memberId) => {
+    const nextIds = sharedIds.filter((id) => id !== memberId);
+    if (nextIds.length > MAX_RELATED_RECORDS) {
+      throw new Error('그룹 연동 시 관련 레코드 한도(100개)를 넘는 멤버가 있습니다.');
+    }
+    replaceRelatedRecordIds(database, memberId, nextIds, existingIds);
+  });
+}
+
+function listRelatedClosureIds(database, seedIds) {
+  const seen = new Set();
+  const pending = (Array.isArray(seedIds) ? seedIds : [])
+    .map((id) => String(id || '').trim())
+    .filter(Boolean);
+
+  while (pending.length > 0) {
+    const current = pending.pop();
+    if (!current || seen.has(current)) continue;
+    seen.add(current);
+    listRelatedRecordIds(database, current).forEach((id) => pending.push(id));
+    const info = getRecordGroupInfo(database, current);
+    if (info.groupId) {
+      listRelatedGroupMemberIds(database, info.groupId).forEach((id) => pending.push(id));
+    }
+  }
+
+  return [...seen];
 }
 
 export function saveRelatedRecordIds(database, sourceId, relatedPayload, profileId) {
@@ -336,18 +581,69 @@ export function saveRelatedRecordIds(database, sourceId, relatedPayload, profile
     setRecordRelatedLabel(database, sourceId, normalized.label);
   }
 
-  replaceRelatedRecordIds(database, sourceId, normalized.ids, listProfileRecordIds(database, profileId));
+  const existingIds = listProfileRecordIds(database, profileId);
+  const previousIds = listRelatedRecordIds(database, sourceId);
+  const groupBefore = getRecordGroupInfo(database, sourceId);
+
+  const targetIds = normalizeRelatedRecordIds(normalized.ids, sourceId, existingIds);
+  if (!targetIds.ok) {
+    throw new Error(targetIds.error);
+  }
+
+  // 연동은 그룹 속성이다. 그룹 밖 레코드의 기본값(꺼짐)으로 기존 연동을 끄지 않는다.
+  // 끄기는 이미 연동된 레코드에서 disableSync가 명시된 경우만 허용한다.
+  const closureBefore = listRelatedClosureIds(database, [sourceId, ...previousIds, ...targetIds.ids]);
+  const touchedSync = closureBefore.some((id) => getRecordGroupInfo(database, id).syncEnabled);
+  const syncEnabled = normalized.disableSync && groupBefore.syncEnabled
+    ? false
+    : Boolean(touchedSync || normalized.syncEnabled);
+
+  const removedIds = previousIds.filter((id) => !targetIds.ids.includes(id));
+
+  replaceRelatedRecordIds(database, sourceId, targetIds.ids, existingIds);
+
+  // 연동이 켜져 있으면 추가/해제 모두 그룹 전체에 맞춘다.
+  if (syncEnabled) {
+    reconcileRelatedGroupLinks(database, sourceId, existingIds, removedIds);
+  }
+
+  const affected = listRelatedClosureIds(database, [
+    sourceId,
+    ...previousIds,
+    ...targetIds.ids,
+    ...closureBefore,
+  ]);
+  rebuildRelatedGroups(database, affected, { syncEnabled });
+  setRelatedGroupSyncEnabled(database, sourceId, syncEnabled);
+  rebuildRelatedGroups(
+    database,
+    listRelatedClosureIds(database, [sourceId]),
+    { syncEnabled },
+  );
 }
 
 export function deleteRelatedRecordLinks(database, recordId) {
+  const componentBefore = listRelatedComponentIds(database, recordId);
   database.prepare(
     'DELETE FROM record_references WHERE source_record_id = ? OR target_record_id = ?'
   ).run(recordId, recordId);
+  setRecordGroupId(database, recordId, null);
+  rebuildRelatedGroups(database, componentBefore.filter((id) => id !== recordId));
+  deleteOrphanRelatedGroups(database);
 }
 
 export function deleteRelatedRecordLinksForCategories(database, profileId, categoryIds) {
   if (!Array.isArray(categoryIds) || categoryIds.length === 0) return;
   const placeholders = getSqlPlaceholders(categoryIds.length);
+  const categoryRecordIds = database.prepare(`
+    SELECT id FROM records WHERE profileId = ? AND categoryId IN (${placeholders})
+  `).all(profileId, ...categoryIds).map((row) => row.id);
+
+  const affected = new Set(categoryRecordIds);
+  categoryRecordIds.forEach((id) => {
+    listRelatedRecordIds(database, id).forEach((neighbor) => affected.add(neighbor));
+  });
+
   database.prepare(`
     DELETE FROM record_references
     WHERE source_record_id IN (
@@ -357,6 +653,14 @@ export function deleteRelatedRecordLinksForCategories(database, profileId, categ
       SELECT id FROM records WHERE profileId = ? AND categoryId IN (${placeholders})
     )
   `).run(profileId, ...categoryIds, profileId, ...categoryIds);
+
+  database.prepare(`
+    UPDATE records SET related_group_id = NULL
+    WHERE profileId = ? AND categoryId IN (${placeholders})
+  `).run(profileId, ...categoryIds);
+
+  rebuildRelatedGroups(database, [...affected]);
+  deleteOrphanRelatedGroups(database);
 }
 
 export function deleteRelatedRecordLinksForProfile(database, profileId) {
@@ -365,4 +669,8 @@ export function deleteRelatedRecordLinksForProfile(database, profileId) {
     WHERE source_record_id IN (SELECT id FROM records WHERE profileId = ?)
        OR target_record_id IN (SELECT id FROM records WHERE profileId = ?)
   `).run(profileId, profileId);
+  database.prepare(`
+    UPDATE records SET related_group_id = NULL WHERE profileId = ?
+  `).run(profileId);
+  deleteOrphanRelatedGroups(database);
 }

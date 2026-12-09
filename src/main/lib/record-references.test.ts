@@ -127,6 +127,9 @@ test('replaceRelatedRecordIds stores undirected links and uses each record relat
 
     expect(getRelatedRecordsState(temp.database, 'r-leo', 'p1')).toEqual({
       label: '주연',
+      syncEnabled: false,
+      groupId: expect.any(String),
+      groupSize: 3,
       records: expect.arrayContaining([
         expect.objectContaining({ id: 'r-inception', relationLabel: '작품' }),
       ]),
@@ -139,6 +142,224 @@ test('replaceRelatedRecordIds stores undirected links and uses each record relat
     replaceRelatedRecordIds(temp.database, 'r-leo', [], existing);
     expect(listRelatedRecordIds(temp.database, 'r-inception')).toEqual(['r-interstellar']);
     expect(listRelatedRecordIds(temp.database, 'r-leo')).toEqual([]);
+  });
+});
+
+test('propagates related-record changes across a sync-enabled group', () => {
+  withTempSqlite((temp) => {
+    seedReferenceDb(temp.database);
+    const existing = new Set(['r-inception', 'r-leo', 'r-interstellar', 'r-cobb']);
+
+    saveRelatedRecordIds(temp.database, 'r-inception', {
+      ids: ['r-leo', 'r-interstellar'],
+      syncEnabled: true,
+      applyToGroup: false,
+    }, 'p1');
+
+    expect(getRelatedRecordsState(temp.database, 'r-inception', 'p1').syncEnabled).toBe(true);
+    expect(getRelatedRecordsState(temp.database, 'r-leo', 'p1').syncEnabled).toBe(true);
+
+    saveRelatedRecordIds(temp.database, 'r-inception', {
+      ids: ['r-leo', 'r-interstellar', 'r-cobb'],
+      syncEnabled: true,
+      applyToGroup: true,
+    }, 'p1');
+
+    expect(listRelatedRecordIds(temp.database, 'r-leo').sort()).toEqual(
+      ['r-cobb', 'r-inception', 'r-interstellar'].sort(),
+    );
+    expect(listRelatedRecordIds(temp.database, 'r-interstellar').sort()).toEqual(
+      ['r-cobb', 'r-inception', 'r-leo'].sort(),
+    );
+    expect(listRelatedRecordIds(temp.database, 'r-cobb').sort()).toEqual(
+      ['r-inception', 'r-interstellar', 'r-leo'].sort(),
+    );
+
+    saveRelatedRecordIds(temp.database, 'r-inception', {
+      ids: ['r-leo', 'r-interstellar'],
+      syncEnabled: true,
+      applyToGroup: true,
+    }, 'p1');
+
+    expect(listRelatedRecordIds(temp.database, 'r-leo').sort()).toEqual(['r-inception', 'r-interstellar'].sort());
+    expect(listRelatedRecordIds(temp.database, 'r-interstellar').sort()).toEqual(['r-inception', 'r-leo'].sort());
+    expect(listRelatedRecordIds(temp.database, 'r-cobb')).toEqual([]);
+  });
+});
+
+test('keeps sync enabled when adding a third record to a synced pair', () => {
+  withTempSqlite((temp) => {
+    seedReferenceDb(temp.database);
+
+    saveRelatedRecordIds(temp.database, 'r-inception', {
+      ids: ['r-leo'],
+      syncEnabled: true,
+      applyToGroup: true,
+    }, 'p1');
+
+    expect(getRelatedRecordsState(temp.database, 'r-inception', 'p1').syncEnabled).toBe(true);
+    expect(getRelatedRecordsState(temp.database, 'r-leo', 'p1').syncEnabled).toBe(true);
+    expect(listRelatedRecordIds(temp.database, 'r-inception')).toEqual(['r-leo']);
+    expect(listRelatedRecordIds(temp.database, 'r-leo')).toEqual(['r-inception']);
+
+    saveRelatedRecordIds(temp.database, 'r-inception', {
+      ids: ['r-leo', 'r-cobb'],
+      syncEnabled: true,
+      applyToGroup: true,
+    }, 'p1');
+
+    expect(getRelatedRecordsState(temp.database, 'r-inception', 'p1').syncEnabled).toBe(true);
+    expect(getRelatedRecordsState(temp.database, 'r-leo', 'p1').syncEnabled).toBe(true);
+    expect(getRelatedRecordsState(temp.database, 'r-cobb', 'p1').syncEnabled).toBe(true);
+    expect(listRelatedRecordIds(temp.database, 'r-inception').sort()).toEqual(['r-cobb', 'r-leo'].sort());
+    expect(listRelatedRecordIds(temp.database, 'r-leo').sort()).toEqual(['r-cobb', 'r-inception'].sort());
+    expect(listRelatedRecordIds(temp.database, 'r-cobb').sort()).toEqual(['r-inception', 'r-leo'].sort());
+  });
+});
+
+test('adding a related record without sync fields still propagates when group sync is on', () => {
+  withTempSqlite((temp) => {
+    seedReferenceDb(temp.database);
+
+    saveRelatedRecordIds(temp.database, 'r-inception', {
+      ids: ['r-leo'],
+      syncEnabled: true,
+      applyToGroup: true,
+    }, 'p1');
+
+    saveRelatedRecordIds(temp.database, 'r-inception', {
+      ids: ['r-leo', 'r-cobb'],
+      label: '작품',
+    }, 'p1');
+
+    expect(getRelatedRecordsState(temp.database, 'r-inception', 'p1').syncEnabled).toBe(true);
+    expect(getRelatedRecordsState(temp.database, 'r-leo', 'p1').syncEnabled).toBe(true);
+    expect(listRelatedRecordIds(temp.database, 'r-leo').sort()).toEqual(['r-cobb', 'r-inception'].sort());
+    expect(listRelatedRecordIds(temp.database, 'r-cobb').sort()).toEqual(['r-inception', 'r-leo'].sort());
+  });
+});
+
+test('keeps existing group sync even when payload accidentally sends syncEnabled false', () => {
+  withTempSqlite((temp) => {
+    seedReferenceDb(temp.database);
+
+    saveRelatedRecordIds(temp.database, 'r-inception', {
+      ids: ['r-leo'],
+      syncEnabled: true,
+    }, 'p1');
+
+    saveRelatedRecordIds(temp.database, 'r-inception', {
+      ids: ['r-leo', 'r-cobb'],
+      syncEnabled: false,
+      applyToGroup: false,
+    }, 'p1');
+
+    expect(getRelatedRecordsState(temp.database, 'r-inception', 'p1').syncEnabled).toBe(true);
+    expect(getRelatedRecordsState(temp.database, 'r-leo', 'p1').syncEnabled).toBe(true);
+    expect(listRelatedRecordIds(temp.database, 'r-leo').sort()).toEqual(['r-cobb', 'r-inception'].sort());
+    expect(listRelatedRecordIds(temp.database, 'r-cobb').sort()).toEqual(['r-inception', 'r-leo'].sort());
+  });
+});
+
+test('linking an outside record into a synced group keeps sync and shares every existing link', () => {
+  withTempSqlite((temp) => {
+    seedReferenceDb(temp.database);
+
+    saveRelatedRecordIds(temp.database, 'r-inception', {
+      ids: ['r-leo', 'r-interstellar'],
+      syncEnabled: true,
+    }, 'p1');
+
+    saveRelatedRecordIds(temp.database, 'r-cobb', {
+      ids: ['r-inception'],
+      syncEnabled: false,
+    }, 'p1');
+
+    ['r-inception', 'r-leo', 'r-interstellar', 'r-cobb'].forEach((id) => {
+      expect(getRelatedRecordsState(temp.database, id, 'p1').syncEnabled).toBe(true);
+    });
+    expect(listRelatedRecordIds(temp.database, 'r-cobb').sort()).toEqual(
+      ['r-inception', 'r-interstellar', 'r-leo'].sort(),
+    );
+    expect(listRelatedRecordIds(temp.database, 'r-leo').sort()).toEqual(
+      ['r-cobb', 'r-inception', 'r-interstellar'].sort(),
+    );
+    expect(listRelatedRecordIds(temp.database, 'r-interstellar').sort()).toEqual(
+      ['r-cobb', 'r-inception', 'r-leo'].sort(),
+    );
+  });
+});
+
+test('saving an outside record with disableSync does not turn off a synced group it joins', () => {
+  withTempSqlite((temp) => {
+    seedReferenceDb(temp.database);
+
+    saveRelatedRecordIds(temp.database, 'r-inception', {
+      ids: ['r-leo'],
+      syncEnabled: true,
+    }, 'p1');
+
+    saveRelatedRecordIds(temp.database, 'r-cobb', {
+      ids: ['r-inception'],
+      syncEnabled: false,
+      disableSync: true,
+    }, 'p1');
+
+    expect(getRelatedRecordsState(temp.database, 'r-inception', 'p1').syncEnabled).toBe(true);
+    expect(getRelatedRecordsState(temp.database, 'r-leo', 'p1').syncEnabled).toBe(true);
+    expect(getRelatedRecordsState(temp.database, 'r-cobb', 'p1').syncEnabled).toBe(true);
+    expect(listRelatedRecordIds(temp.database, 'r-leo').sort()).toEqual(['r-cobb', 'r-inception'].sort());
+  });
+});
+
+test('disableSync turns off an existing synced group', () => {
+  withTempSqlite((temp) => {
+    seedReferenceDb(temp.database);
+
+    saveRelatedRecordIds(temp.database, 'r-inception', {
+      ids: ['r-leo'],
+      syncEnabled: true,
+    }, 'p1');
+
+    saveRelatedRecordIds(temp.database, 'r-inception', {
+      ids: ['r-leo', 'r-cobb'],
+      syncEnabled: false,
+      disableSync: true,
+    }, 'p1');
+
+    expect(getRelatedRecordsState(temp.database, 'r-inception', 'p1').syncEnabled).toBe(false);
+    expect(listRelatedRecordIds(temp.database, 'r-inception').sort()).toEqual(['r-cobb', 'r-leo'].sort());
+    expect(listRelatedRecordIds(temp.database, 'r-leo')).toEqual(['r-inception']);
+    expect(listRelatedRecordIds(temp.database, 'r-cobb')).toEqual(['r-inception']);
+  });
+});
+
+test('enabling sync merges existing asymmetric related links across the group', () => {
+  withTempSqlite((temp) => {
+    seedReferenceDb(temp.database);
+    const existing = new Set(['r-inception', 'r-leo', 'r-interstellar', 'r-cobb']);
+
+    replaceRelatedRecordIds(temp.database, 'r-inception', ['r-leo', 'r-interstellar'], existing);
+    replaceRelatedRecordIds(temp.database, 'r-leo', ['r-inception', 'r-cobb'], existing);
+
+    saveRelatedRecordIds(temp.database, 'r-inception', {
+      ids: ['r-leo', 'r-interstellar'],
+      syncEnabled: true,
+      applyToGroup: true,
+    }, 'p1');
+
+    expect(listRelatedRecordIds(temp.database, 'r-inception').sort()).toEqual(
+      ['r-cobb', 'r-interstellar', 'r-leo'].sort(),
+    );
+    expect(listRelatedRecordIds(temp.database, 'r-leo').sort()).toEqual(
+      ['r-cobb', 'r-inception', 'r-interstellar'].sort(),
+    );
+    expect(listRelatedRecordIds(temp.database, 'r-interstellar').sort()).toEqual(
+      ['r-cobb', 'r-inception', 'r-leo'].sort(),
+    );
+    expect(listRelatedRecordIds(temp.database, 'r-cobb').sort()).toEqual(
+      ['r-inception', 'r-interstellar', 'r-leo'].sort(),
+    );
   });
 });
 

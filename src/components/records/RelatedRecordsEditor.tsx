@@ -6,6 +6,7 @@ import { resolveFilePath } from '../../lib/pathResolver';
 import { getCategoryFileField } from '../../lib/referringRecords';
 import { Input } from '../ui/input';
 import { Button } from '../ui/button';
+import { ConfirmDialog } from '../ui/confirm-dialog';
 import { ThumbnailCell } from './ThumbnailCell';
 
 const MAX_RELATED_RECORDS = 100;
@@ -38,7 +39,17 @@ export const RelatedRecordsEditor: React.FC<{
   onChange: (value: string[]) => void;
   label: string;
   onLabelChange: (label: string) => void;
-}> = ({ sourceRecordId, value, onChange, label, onLabelChange }) => {
+  syncEnabled: boolean;
+  onSyncEnabledChange: (enabled: boolean) => void;
+}> = ({
+  sourceRecordId,
+  value,
+  onChange,
+  label,
+  onLabelChange,
+  syncEnabled,
+  onSyncEnabledChange,
+}) => {
   const categories = useERPStore((state) => state.categories);
   const categoryById = React.useMemo(
     () => new Map(categories.map((category) => [category.id, category])),
@@ -50,6 +61,9 @@ export const RelatedRecordsEditor: React.FC<{
   const [results, setResults] = React.useState<RelatedRecordSummary[]>([]);
   const [known, setKnown] = React.useState<RelatedRecordSummary[]>([]);
   const [labelEditing, setLabelEditing] = React.useState(false);
+  const [groupSize, setGroupSize] = React.useState(1);
+  const [syncEnableConfirmOpen, setSyncEnableConfirmOpen] = React.useState(false);
+  const [syncDisableConfirmOpen, setSyncDisableConfirmOpen] = React.useState(false);
   const labelInputRef = React.useRef<HTMLInputElement>(null);
 
   React.useEffect(() => {
@@ -63,13 +77,17 @@ export const RelatedRecordsEditor: React.FC<{
   }, [labelEditing]);
 
   React.useEffect(() => {
-    if (!sourceRecordId) return undefined;
+    if (!sourceRecordId) {
+      setGroupSize(Math.max(1, ids.length + 1));
+      return undefined;
+    }
 
     let cancelled = false;
     window.electronAPI.listRelatedRecords(sourceRecordId)
       .then((state) => {
         if (!cancelled) {
           setKnown((current) => mergeKnown(current, state.records));
+          setGroupSize(Math.max(1, Number(state.groupSize) || 1));
         }
       })
       .catch((error) => {
@@ -79,7 +97,7 @@ export const RelatedRecordsEditor: React.FC<{
     return () => {
       cancelled = true;
     };
-  }, [sourceRecordId]);
+  }, [ids.length, sourceRecordId]);
 
   React.useEffect(() => {
     if (!expanded) return undefined;
@@ -122,6 +140,7 @@ export const RelatedRecordsEditor: React.FC<{
   ));
   const listItems = [...selected, ...unselectedMatches];
   const atLimit = ids.length >= MAX_RELATED_RECORDS;
+  const estimatedGroupSize = Math.max(groupSize, ids.length + 1);
 
   const setIds = (next: string[]) => {
     onChange(normalizeIds(next));
@@ -244,6 +263,41 @@ export const RelatedRecordsEditor: React.FC<{
             </div>
           </div>
 
+          <button
+            type="button"
+            role="switch"
+            aria-checked={syncEnabled}
+            onClick={() => {
+              if (syncEnabled) {
+                setSyncDisableConfirmOpen(true);
+                return;
+              }
+              setSyncEnableConfirmOpen(true);
+            }}
+            className="flex w-full items-start gap-2 rounded border border-gray-700 bg-discord-bg px-3 py-2.5 text-left hover:bg-discord-hover"
+          >
+            <span
+              aria-hidden
+              className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-sm border ${
+                syncEnabled
+                  ? 'border-discord-accent bg-discord-accent text-white'
+                  : 'border-gray-500 bg-transparent'
+              }`}
+            >
+              {syncEnabled ? (
+                <span className="text-[10px] font-bold leading-none">✓</span>
+              ) : null}
+            </span>
+            <span className="min-w-0">
+              <span className="block text-sm text-discord-text">연결된 레코드와 함께 관리</span>
+              <span className="mt-0.5 block text-xs text-discord-muted">
+                {syncEnabled
+                  ? `저장 시 그룹의 관련 연결이 모두 같아집니다. 서로 달랐던 기존 연결도 합쳐집니다.${estimatedGroupSize > 1 ? ` (그룹 ${estimatedGroupSize}개)` : ''}`
+                  : '꺼져 있으면 이 레코드의 연결만 바뀝니다. 켜면 이미 연결된 레코드들의 관련 목록까지 하나로 맞춥니다.'}
+              </span>
+            </span>
+          </button>
+
           <div className="relative">
             <Search size={14} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-discord-muted" />
             <Input
@@ -265,6 +319,28 @@ export const RelatedRecordsEditor: React.FC<{
           </div>
         </div>
       )}
+
+      <ConfirmDialog
+        isOpen={syncEnableConfirmOpen}
+        onClose={() => setSyncEnableConfirmOpen(false)}
+        onConfirm={() => onSyncEnabledChange(true)}
+        title="연결된 레코드와 함께 관리"
+        message="저장하면 이 레코드와 이미 연결된 레코드들의 관련 목록이 모두 같아집니다. 서로 다르게 연결돼 있던 항목도 그룹 전체에 합쳐지며, 이후 추가·해제도 함께 반영됩니다."
+        confirmText="연동 사용"
+        cancelText="취소"
+        variant="warning"
+      />
+
+      <ConfirmDialog
+        isOpen={syncDisableConfirmOpen}
+        onClose={() => setSyncDisableConfirmOpen(false)}
+        onConfirm={() => onSyncEnabledChange(false)}
+        title="연동 해제"
+        message="연동을 끄면 지금부터 이 레코드의 관련 연결만 따로 저장됩니다. 이미 같은 목록으로 맞춰 둔 다른 레코드의 연결은 그대로 남습니다."
+        confirmText="연동 끄기"
+        cancelText="취소"
+        variant="warning"
+      />
     </section>
   );
 };

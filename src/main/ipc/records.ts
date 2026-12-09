@@ -516,10 +516,18 @@ export function registerRecordHandlers() {
       } catch (error) {
         log('썸네일 생성 블록 예외', { error: error.message, stack: error.stack });
       }
-      if (record.relatedRecordIds !== undefined || record.relatedLabel !== undefined) {
+      if (
+        record.relatedRecordIds !== undefined
+        || record.relatedLabel !== undefined
+        || record.relatedSyncEnabled !== undefined
+        || record.relatedApplyToGroup !== undefined
+      ) {
         saveRelatedRecordIds(db, recordId, {
           ids: Array.isArray(record.relatedRecordIds) ? record.relatedRecordIds : [],
           ...(record.relatedLabel !== undefined ? { label: record.relatedLabel } : {}),
+          ...(record.relatedSyncEnabled !== undefined ? { syncEnabled: record.relatedSyncEnabled } : {}),
+          ...(record.relatedApplyToGroup !== undefined ? { applyToGroup: record.relatedApplyToGroup } : {}),
+          ...(record.relatedDisableSync !== undefined ? { disableSync: record.relatedDisableSync } : {}),
         }, profileId);
       }
       return recordId;

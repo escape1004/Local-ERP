@@ -81,6 +81,9 @@ export interface DataRecord {
 export interface RelatedRecordsSavePayload {
   ids: string[];
   label?: string;
+  syncEnabled?: boolean;
+  applyToGroup?: boolean;
+  disableSync?: boolean;
 }
 
 export interface NewRecord {
@@ -91,6 +94,9 @@ export interface NewRecord {
   updatedAt?: string;
   relatedRecordIds?: string[];
   relatedLabel?: string;
+  relatedSyncEnabled?: boolean;
+  relatedApplyToGroup?: boolean;
+  relatedDisableSync?: boolean;
 }
 
 export interface RelatedRecordSummary {
@@ -106,6 +112,9 @@ export interface RelatedRecordSummary {
 
 export interface RelatedRecordsState {
   label: string;
+  syncEnabled: boolean;
+  groupId?: string | null;
+  groupSize: number;
   records: RelatedRecordSummary[];
 }
 

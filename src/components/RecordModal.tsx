@@ -95,10 +95,22 @@ export const RecordModal: React.FC<RecordModalProps> = ({
   const [translatingFieldIds, setTranslatingFieldIds] = useState<Set<string>>(new Set());
   const [relatedRecordIds, setRelatedRecordIds] = useState<string[]>([]);
   const [relatedLabel, setRelatedLabel] = useState('');
+  const [relatedSyncEnabled, setRelatedSyncEnabled] = useState(false);
   const [relatedRecordsLoaded, setRelatedRecordsLoaded] = useState(false);
+  const relatedSyncLoadedRef = useRef(false);
+  const relatedSyncDisableRequestedRef = useRef(false);
   const canEditRelatedRecords = Boolean(category && !category.parentId);
 
   const firstFieldRef = useRef<HTMLInputElement | HTMLTextAreaElement | HTMLButtonElement>(null);
+
+  const handleRelatedSyncEnabledChange = (enabled: boolean) => {
+    relatedSyncDisableRequestedRef.current = !enabled && relatedSyncLoadedRef.current;
+    if (enabled) {
+      relatedSyncDisableRequestedRef.current = false;
+      relatedSyncLoadedRef.current = true;
+    }
+    setRelatedSyncEnabled(enabled);
+  };
 
   useEffect(() => {
     if (isOpen && record && category) {
@@ -125,6 +137,9 @@ export const RecordModal: React.FC<RecordModalProps> = ({
     if (!isOpen) {
       setRelatedRecordIds([]);
       setRelatedLabel('');
+      setRelatedSyncEnabled(false);
+      relatedSyncLoadedRef.current = false;
+      relatedSyncDisableRequestedRef.current = false;
       setRelatedRecordsLoaded(false);
       return undefined;
     }
@@ -132,17 +147,24 @@ export const RecordModal: React.FC<RecordModalProps> = ({
     if (!canEditRelatedRecords || !record?.id) {
       setRelatedRecordIds([]);
       setRelatedLabel('');
+      setRelatedSyncEnabled(false);
+      relatedSyncLoadedRef.current = false;
+      relatedSyncDisableRequestedRef.current = false;
       setRelatedRecordsLoaded(true);
       return undefined;
     }
 
     let cancelled = false;
     setRelatedRecordsLoaded(false);
+    relatedSyncDisableRequestedRef.current = false;
     window.electronAPI.listRelatedRecords(record.id)
       .then((state) => {
         if (!cancelled) {
+          const syncEnabled = Boolean(state.syncEnabled);
           setRelatedRecordIds(state.records.map((row) => row.id));
           setRelatedLabel(state.label || '');
+          setRelatedSyncEnabled(syncEnabled);
+          relatedSyncLoadedRef.current = syncEnabled;
           setRelatedRecordsLoaded(true);
         }
       })
@@ -151,6 +173,8 @@ export const RecordModal: React.FC<RecordModalProps> = ({
         if (!cancelled) {
           setRelatedRecordIds([]);
           setRelatedLabel('');
+          setRelatedSyncEnabled(false);
+          relatedSyncLoadedRef.current = false;
           setRelatedRecordsLoaded(true);
         }
       });
@@ -296,7 +320,15 @@ export const RecordModal: React.FC<RecordModalProps> = ({
         await updateRecord(
           record.id,
           normalizedFormData,
-          canEditRelatedRecords ? { ids: relatedRecordIds, label: relatedLabel } : undefined,
+          canEditRelatedRecords
+            ? {
+              ids: relatedRecordIds,
+              label: relatedLabel,
+              syncEnabled: relatedSyncEnabled || relatedSyncLoadedRef.current,
+              applyToGroup: relatedSyncEnabled || relatedSyncLoadedRef.current,
+              disableSync: relatedSyncDisableRequestedRef.current,
+            }
+            : undefined,
         );
         
         // 파일 필드가 변경되었는지 확인하고 썸네일 재생성 이벤트 발생
@@ -331,7 +363,15 @@ export const RecordModal: React.FC<RecordModalProps> = ({
           data: normalizedFormData,
           createdAt: now,
           updatedAt: now,
-          ...(canEditRelatedRecords ? { relatedRecordIds, relatedLabel } : {}),
+          ...(canEditRelatedRecords
+            ? {
+              relatedRecordIds,
+              relatedLabel,
+              relatedSyncEnabled: relatedSyncEnabled || relatedSyncLoadedRef.current,
+              relatedApplyToGroup: relatedSyncEnabled || relatedSyncLoadedRef.current,
+              relatedDisableSync: relatedSyncDisableRequestedRef.current,
+            }
+            : {}),
         };
         await addRecord(newRecord);
       }
@@ -1389,6 +1429,8 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                 onChange={setRelatedRecordIds}
                 label={relatedLabel}
                 onLabelChange={setRelatedLabel}
+                syncEnabled={relatedSyncEnabled}
+                onSyncEnabledChange={handleRelatedSyncEnabledChange}
               />
             )}
           </div>

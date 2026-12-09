@@ -325,6 +325,20 @@ export const SCHEMA_MIGRATIONS = [
       addColumnIfMissing(database, 'records', 'related_label', 'TEXT');
     },
   },
+  {
+    version: 15,
+    name: 'related_record_groups',
+    up(database) {
+      database.exec(`
+        CREATE TABLE IF NOT EXISTS related_record_groups (
+          id TEXT PRIMARY KEY,
+          sync_enabled INTEGER NOT NULL DEFAULT 0,
+          created_at TEXT NOT NULL
+        )
+      `);
+      addColumnIfMissing(database, 'records', 'related_group_id', 'TEXT');
+    },
+  },
 ];
 
 export const CURRENT_SCHEMA_VERSION = SCHEMA_MIGRATIONS[SCHEMA_MIGRATIONS.length - 1].version;
