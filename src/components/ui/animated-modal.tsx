@@ -5,6 +5,7 @@ import { MODAL_DIM_CLASS } from '@/lib/modalOverlay';
 interface AnimatedModalProps {
   isOpen: boolean;
   children: React.ReactNode;
+  backdrop?: React.ReactNode;
   className?: string;
   contentClassName?: string;
   animateContent?: boolean;
@@ -16,6 +17,7 @@ const ANIMATION_DURATION_MS = 200;
 export function AnimatedModal({
   isOpen,
   children,
+  backdrop,
   className,
   contentClassName,
   animateContent = true,
@@ -57,6 +59,7 @@ export function AnimatedModal({
         className
       )}
     >
+      {backdrop}
       <div
         className={cn(
           'overflow-hidden rounded-xl',

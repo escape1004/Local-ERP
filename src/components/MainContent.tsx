@@ -44,6 +44,13 @@ import {
 } from "./ui/context-menu";
 import { BulkAddModal } from './BulkAddModal';
 import { resolveFilePath } from '../lib/pathResolver';
+import {
+  listViewableRecordNavigation,
+  resolveViewerNavigationList,
+  viewerNavigationListKey,
+  type ViewerNavigationSnapshot,
+  type ViewerRecordNavigationItem,
+} from '../lib/viewerRecordNavigation';
 import { formatFieldDisplayValue } from '../lib/fieldFormat';
 import { DatePicker } from './ui/date-picker';
 import { cn } from '../lib/utils';
@@ -550,6 +557,15 @@ export const MainContent: React.FC = () => {
   const totalPages = Math.ceil(sortedRecords.length / itemsPerPage);
   const startIndex = (currentPage - 1) * itemsPerPage;
   const paginatedRecords = sortedRecords.slice(startIndex, startIndex + itemsPerPage);
+  const viewerNavigationKey = viewerNavigationListKey({
+    categoryId: selectedCategoryId || '',
+    searchTerm,
+    multiSearchTerms: normalizedMultiSearchTerms,
+    searchField: effectiveSearchField,
+    fileTypeFilter,
+    sortField,
+    sortDirection,
+  });
 
   const tableContainerRef = useRef<HTMLDivElement | null>(null);
   const scrollTableToTop = () => {
@@ -655,6 +671,21 @@ export const MainContent: React.FC = () => {
   const [viewerFileType, setViewerFileType] = useState<'image' | 'video' | 'archive' | null>(null);
   const [viewerCategoryId, setViewerCategoryId] = useState<string>('');
   const [viewerRecordId, setViewerRecordId] = useState<string>('');
+  const [viewerNavigation, setViewerNavigation] = useState<ViewerNavigationSnapshot<ViewerRecordNavigationItem> | null>(null);
+
+  useEffect(() => {
+    if (!viewerModalOpen) {
+      setViewerNavigation(null);
+      return;
+    }
+
+    setViewerNavigation((remembered) => resolveViewerNavigationList(
+      listViewableRecordNavigation(sortedRecords, fileField),
+      remembered,
+      viewerNavigationKey,
+    ));
+  }, [fileField, sortedRecords, viewerModalOpen, viewerNavigationKey]);
+
   const [isBulkAddModalOpen, setIsBulkAddModalOpen] = useState(false);
   const [listThumbnailFit, setListThumbnailFit] = useState<'cover' | 'contain'>('cover');
   const [videoHoverPreviewEnabled, setVideoHoverPreviewEnabled] = useState(true);
@@ -761,6 +792,46 @@ export const MainContent: React.FC = () => {
     showGalleryZoomFeedback();
   }, [showGalleryView, showGalleryZoomFeedback, selectedCategoryId]);
 
+  const openCategoryViewer = useCallback((filePath: string, record: DataRecord) => {
+    setViewerNavigation((remembered) => resolveViewerNavigationList(
+      listViewableRecordNavigation(sortedRecords, fileField),
+      viewerModalOpen ? remembered : null,
+      viewerNavigationKey,
+    ));
+    setSelectedRecordId(record.id);
+    setViewerFilePath(filePath);
+    setViewerFileType(null);
+    setViewerCategoryId(record.categoryId || selectedCategorySafe?.id || '');
+    setViewerRecordId(record.id);
+    setViewerModalOpen(true);
+  }, [fileField, selectedCategorySafe?.id, sortedRecords, viewerModalOpen, viewerNavigationKey]);
+
+  const showViewerNavigationItem = useCallback((item: ViewerRecordNavigationItem) => {
+    setViewerFilePath(item.filePath);
+    setViewerFileType(null);
+    setViewerCategoryId(item.categoryId);
+    setViewerRecordId(item.recordId);
+    setSelectedRecordId(item.recordId);
+    const listIndex = sortedRecords.findIndex((row) => row.id === item.recordId);
+    if (listIndex < 0) return;
+    const targetPage = Math.floor(listIndex / itemsPerPage) + 1;
+    if (targetPage !== currentPage) setCurrentPage(targetPage);
+  }, [currentPage, itemsPerPage, setCurrentPage, sortedRecords]);
+
+  const viewerNavigationIndex = viewerNavigation?.list.findIndex((item) => item.recordId === viewerRecordId) ?? -1;
+  const hasPreviousViewerRecord = viewerNavigationIndex > 0;
+  const hasNextViewerRecord = Boolean(
+    viewerNavigation && viewerNavigationIndex >= 0 && viewerNavigationIndex < viewerNavigation.list.length - 1,
+  );
+  const showPreviousViewerRecord = useCallback(() => {
+    if (!viewerNavigation || viewerNavigationIndex <= 0) return;
+    showViewerNavigationItem(viewerNavigation.list[viewerNavigationIndex - 1]);
+  }, [showViewerNavigationItem, viewerNavigation, viewerNavigationIndex]);
+  const showNextViewerRecord = useCallback(() => {
+    if (!viewerNavigation || viewerNavigationIndex < 0 || viewerNavigationIndex >= viewerNavigation.list.length - 1) return;
+    showViewerNavigationItem(viewerNavigation.list[viewerNavigationIndex + 1]);
+  }, [showViewerNavigationItem, viewerNavigation, viewerNavigationIndex]);
+
   const openRandomCategoryRecord = useCallback(() => {
     const target = document.activeElement as HTMLElement | null;
     const isEditableTarget = !!target && (
@@ -802,11 +873,7 @@ export const MainContent: React.FC = () => {
       : null;
 
     if (filePath) {
-      setViewerFilePath(filePath);
-      setViewerFileType(null);
-      setViewerCategoryId(selectedCategorySafe.id);
-      setViewerRecordId(record.id);
-      setViewerModalOpen(true);
+      openCategoryViewer(filePath, record);
       return;
     }
 
@@ -824,6 +891,7 @@ export const MainContent: React.FC = () => {
     isAlertDialogOpen,
     currentRecordsSafe,
     fileField,
+    openCategoryViewer,
   ]);
 
   const openRandomCategoryRecordRef = useRef(openRandomCategoryRecord);
@@ -1786,11 +1854,7 @@ export const MainContent: React.FC = () => {
                     onDelete={handleContextMenuDelete}
                     onViewRelatedRecord={handleViewRelatedRecord}
                     onThumbnailClick={(filePath, record) => {
-                      setViewerFilePath(filePath);
-                      setViewerFileType(null);
-                      setViewerCategoryId(selectedCategorySafe?.id || '');
-                      setViewerRecordId(record.id);
-                      setViewerModalOpen(true);
+                      openCategoryViewer(filePath, record);
                     }}
                   />
                 ) : (
@@ -1821,11 +1885,7 @@ export const MainContent: React.FC = () => {
                     onDelete={handleContextMenuDelete}
                     onViewRelatedRecord={handleViewRelatedRecord}
                     onThumbnailClick={(filePath, record) => {
-                      setViewerFilePath(filePath);
-                      setViewerFileType(null);
-                      setViewerCategoryId(selectedCategorySafe?.id || '');
-                      setViewerRecordId(record.id);
-                      setViewerModalOpen(true);
+                      openCategoryViewer(filePath, record);
                     }}
                     onPreviewChange={setThumbnailPreview}
                     onInlinePercentageChange={updateInlinePercentageValue}
@@ -2005,6 +2065,10 @@ export const MainContent: React.FC = () => {
             fileType={viewerFileType}
             categoryId={viewerCategoryId}
             recordId={viewerRecordId}
+            hasPreviousRecord={hasPreviousViewerRecord}
+            hasNextRecord={hasNextViewerRecord}
+            onPreviousRecord={showPreviousViewerRecord}
+            onNextRecord={showNextViewerRecord}
           />
 
           {/* 커스텀 다이얼로그들 */}

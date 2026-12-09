@@ -3,7 +3,7 @@ import { AnimatedModal } from './ui/animated-modal';
 import { ArchiveViewer } from './viewer/ArchiveViewer';
 import { ImageViewer } from './viewer/ImageViewer';
 import { VideoViewer } from './viewer/VideoViewer';
-import { ViewerModalHeader, ViewerRotateOverlay } from './viewer/ViewerModalChrome';
+import { ViewerModalHeader, ViewerRecordNavButtons, ViewerRotateOverlay } from './viewer/ViewerModalChrome';
 import type { ViewerFitMode, ViewerModalProps } from './viewer/types';
 import {
   formatMediaTime,
@@ -22,7 +22,18 @@ import { useViewerVolumeWheel, useViewerWheelZoom } from '../hooks/useViewerWhee
 
 export type { ViewerModalProps };
 
-export const ViewerModal: React.FC<ViewerModalProps> = ({ isOpen, filePath, fileType, categoryId = '', recordId = '', onClose }) => {
+export const ViewerModal: React.FC<ViewerModalProps> = ({
+  isOpen,
+  filePath,
+  fileType,
+  categoryId = '',
+  recordId = '',
+  hasPreviousRecord = false,
+  hasNextRecord = false,
+  onPreviousRecord,
+  onNextRecord,
+  onClose,
+}) => {
   const session = useViewerSession({ isOpen, filePath, fileType, categoryId, recordId });
   const {
     displayFilePath,
@@ -515,6 +526,15 @@ export const ViewerModal: React.FC<ViewerModalProps> = ({ isOpen, filePath, file
         : 'relative bg-discord-bg rounded-xl shadow-2xl w-[95vw] h-[95vh] flex flex-col'}
       animateContent={false}
       exitAnimation={false}
+      backdrop={(
+        <ViewerRecordNavButtons
+          visible={!playback.isFullscreen}
+          hasPrevious={Boolean(hasPreviousRecord && onPreviousRecord)}
+          hasNext={Boolean(hasNextRecord && onNextRecord)}
+          onPrevious={() => onPreviousRecord?.()}
+          onNext={() => onNextRecord?.()}
+        />
+      )}
     >
       <div
         ref={modalContainerRef}

@@ -9,6 +9,10 @@ export interface ViewerModalProps {
   fileType: ViewerFileType | null;
   categoryId?: string;
   recordId?: string;
+  hasPreviousRecord?: boolean;
+  hasNextRecord?: boolean;
+  onPreviousRecord?: () => void;
+  onNextRecord?: () => void;
   onClose: () => void;
 }
 

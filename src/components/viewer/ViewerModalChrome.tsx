@@ -1,4 +1,4 @@
-import { Archive, FileImage, FileVideo, Minimize, RotateCcw, RotateCw, X } from 'lucide-react';
+import { Archive, ChevronLeft, ChevronRight, FileImage, FileVideo, Minimize, RotateCcw, RotateCw, X } from 'lucide-react';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../ui/tooltip';
 
 export const viewerTooltipClassName = "relative bg-[#23272a] bg-opacity-95 text-white border border-gray-700 rounded shadow-2xl px-3 py-2 text-xs after:content-[''] after:absolute after:left-1/2 after:top-full after:-translate-x-1/2 after:border-8 after:border-x-transparent after:border-b-transparent after:border-t-[#23272a] after:mt-0.5 max-w-xs break-words";
@@ -107,5 +107,59 @@ export function ViewerRotateOverlay({
         </>
       )}
     </div>
+  );
+}
+
+interface ViewerRecordNavButtonsProps {
+  visible: boolean;
+  hasPrevious: boolean;
+  hasNext: boolean;
+  onPrevious: () => void;
+  onNext: () => void;
+}
+
+export function ViewerRecordNavButtons({
+  visible,
+  hasPrevious,
+  hasNext,
+  onPrevious,
+  onNext,
+}: ViewerRecordNavButtonsProps) {
+  if (!visible || (!hasPrevious && !hasNext)) return null;
+
+  const navButtonClassName = [
+    'group absolute inset-y-0 z-10 flex w-[2.5vw] items-center justify-center text-white/80',
+    'before:pointer-events-none before:absolute before:inset-0 before:opacity-0 before:transition-opacity',
+    'before:bg-[linear-gradient(to_bottom,transparent_0%,rgba(255,255,255,0.12)_50%,transparent_100%)]',
+    'hover:before:opacity-100 hover:text-white',
+  ].join(' ');
+
+  return (
+    <>
+      {hasPrevious && (
+        <button
+          type="button"
+          aria-label="이전 레코드"
+          title="이전 레코드"
+          className={`${navButtonClassName} left-0`}
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={onPrevious}
+        >
+          <ChevronLeft size={36} strokeWidth={1.75} className="relative z-10" />
+        </button>
+      )}
+      {hasNext && (
+        <button
+          type="button"
+          aria-label="다음 레코드"
+          title="다음 레코드"
+          className={`${navButtonClassName} right-0`}
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={onNext}
+        >
+          <ChevronRight size={36} strokeWidth={1.75} className="relative z-10" />
+        </button>
+      )}
+    </>
   );
 }
